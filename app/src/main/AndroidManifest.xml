@@ -75,6 +75,17 @@
             android:name=".ui.activity.LocalFileActivity"
             android:screenOrientation="sensorLandscape" />
         <activity
+            android:name=".storage.activity.StorageActivity"
+            android:screenOrientation="sensorLandscape" />
+        <activity
+            android:name=".storage.activity.StoragePlaybackActivity"
+            android:configChanges="orientation|screenSize"
+            android:screenOrientation="sensorLandscape" />
+        <activity
+            android:name=".storage.preview.ImagePreviewActivity"
+            android:configChanges="orientation|screenSize"
+            android:screenOrientation="sensorLandscape" />
+        <activity
             android:name=".ui.activity.TransferActivity"
             android:screenOrientation="sensorLandscape" />
 

@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="@dimen/vs_80"
+    android:background="@drawable/shape_setting_model_focus"
+    android:focusable="true"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:padding="@dimen/vs_8">
+
+    <FrameLayout
+        android:layout_width="@dimen/vs_60"
+        android:layout_height="@dimen/vs_60">
+
+        <TextView
+            android:id="@+id/storageInitial"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:gravity="center"
+            android:textColor="@color/color_FFFFFF"
+            android:textSize="@dimen/ts_24"
+            android:textStyle="bold" />
+
+        <ImageView
+            android:id="@+id/storageThumb"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:contentDescription="@string/storage_thumbnail"
+            android:scaleType="centerCrop" />
+    </FrameLayout>
+
+    <TextView
+        android:id="@+id/storageName"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginLeft="@dimen/vs_10"
+        android:layout_weight="1"
+        android:ellipsize="marquee"
+        android:singleLine="true"
+        android:textColor="@color/color_FFFFFF"
+        android:textSize="@dimen/ts_22" />
+
+    <TextView
+        android:id="@+id/storageMeta"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginRight="@dimen/vs_10"
+        android:textColor="@color/color_FFFFFF"
+        android:textSize="@dimen/ts_16" />
+</LinearLayout>

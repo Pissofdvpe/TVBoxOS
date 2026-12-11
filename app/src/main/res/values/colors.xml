@@ -50,6 +50,7 @@
     <color name="dialog_input_bg">#66353744</color>
     <color name="dialog_text_primary">#FFFFFFFF</color>
     <color name="dialog_text_hint">#80FFFFFF</color>
+    <color name="dialog_text_hint_bright">#FFB8BBC5</color>
 
 
 

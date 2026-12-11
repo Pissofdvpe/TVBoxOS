@@ -19,6 +19,7 @@ import android.view.animation.AlphaAnimation;
 import android.view.animation.Animation;
 import android.view.animation.BounceInterpolator;
 import android.widget.LinearLayout;
+import android.widget.ImageButton;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -40,6 +41,7 @@ import com.github.tvbox.osc.bean.MovieSort;
 import com.github.tvbox.osc.bean.SourceBean;
 import com.github.tvbox.osc.event.RefreshEvent;
 import com.github.tvbox.osc.server.ControlManager;
+import com.github.tvbox.osc.storage.activity.StorageActivity;
 import com.github.tvbox.osc.ui.adapter.HomePageAdapter;
 import com.github.tvbox.osc.ui.adapter.SelectDialogAdapter;
 import com.github.tvbox.osc.ui.adapter.SortAdapter;
@@ -85,8 +87,10 @@ public class HomeActivity extends BaseActivity {
     private LinearLayout contentLayout;
     private TextView tvDate;
     private TextView tvName;
+    private ImageButton homeStorage;
     private TvRecyclerView mGridView;
     private NoScrollViewPager mViewPager;
+    private int homeSortViewId = View.NO_ID;
     private SourceViewModel sourceViewModel;
     private SortAdapter sortAdapter;
     private HomePageAdapter pageAdapter;
@@ -172,6 +176,9 @@ public class HomeActivity extends BaseActivity {
         this.topLayout = findViewById(R.id.topLayout);
         this.tvDate = findViewById(R.id.tvDate);
         this.tvName = findViewById(R.id.tvName);
+        this.homeStorage = findViewById(R.id.homeStorage);
+        this.homeStorage.setOnClickListener(view ->
+                startActivity(new Intent(HomeActivity.this, StorageActivity.class)));
         this.contentLayout = findViewById(R.id.contentLayout);
         this.mGridView = findViewById(R.id.mGridView);
         this.mViewPager = findViewById(R.id.mViewPager);
@@ -185,6 +192,7 @@ public class HomeActivity extends BaseActivity {
                 mGridView.post(() -> {
                     View firstChild = Objects.requireNonNull(mGridView.getLayoutManager()).findViewByPosition(0);
                     if (firstChild != null) {
+                        setHomeSortFocusTarget(firstChild);
                         mGridView.setSelectedPosition(0);
                         firstChild.requestFocus();
                     }
@@ -218,6 +226,12 @@ public class HomeActivity extends BaseActivity {
 
             public void onItemSelected(TvRecyclerView tvRecyclerView, View view, int position) {
                 if (view != null) {
+                    view.setNextFocusLeftId(position == 0 ? R.id.homeStorage : View.NO_ID);
+                    if (position == 0) {
+                        setHomeSortFocusTarget(view);
+                    } else if (homeSortViewId != View.NO_ID) {
+                        view.setNextFocusUpId(homeSortViewId);
+                    }
                     HomeActivity.this.currentView = view;
                     HomeActivity.this.isDownOrUp = false;
                     HomeActivity.this.sortChange = true;
@@ -253,15 +267,7 @@ public class HomeActivity extends BaseActivity {
         this.mGridView.setOnInBorderKeyEventListener(new TvRecyclerView.OnInBorderKeyEventListener() {
             public boolean onInBorderKeyEvent(int direction, View view) {
                 if (direction == View.FOCUS_UP) {
-                    BaseLazyFragment baseLazyFragment = fragments.get(sortFocused);
-                    if (baseLazyFragment instanceof UserFragment) {
-                        refreshHomeSort();
-                        return true;
-                    }
-                    if (baseLazyFragment instanceof GridFragment) {
-                        ((GridFragment) baseLazyFragment).forceRefresh();
-                        return true;
-                    }
+                    return refreshFocusedHomePage();
                 }
                 if (direction != View.FOCUS_DOWN) {
                     return false;
@@ -314,6 +320,17 @@ public class HomeActivity extends BaseActivity {
         //mHandler.postDelayed(mFindFocus, 500);
     }
 
+    private void setHomeSortFocusTarget(View homeSortView) {
+        if (homeSortView.getId() == View.NO_ID) {
+            homeSortView.setId(View.generateViewId());
+        }
+        homeSortViewId = homeSortView.getId();
+        homeSortView.setNextFocusUpId(homeSortViewId);
+        homeStorage.setNextFocusUpId(homeSortViewId);
+        homeStorage.setNextFocusDownId(homeSortViewId);
+        homeStorage.setNextFocusLeftId(homeSortViewId);
+        homeStorage.setNextFocusRightId(homeSortViewId);
+    }
 
     private boolean skipNextUpdate = false;
 
@@ -741,6 +758,16 @@ public class HomeActivity extends BaseActivity {
     public boolean dispatchKeyEvent(KeyEvent event) {
         if (topHide < 0)
             return false;
+        if (event.getKeyCode() == KeyEvent.KEYCODE_DPAD_UP
+                && mGridView != null
+                && mGridView.hasFocus()
+                && sortFocused >= 0
+                && sortFocused < fragments.size()) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                refreshFocusedHomePage();
+            }
+            return true;
+        }
         int keyCode = event.getKeyCode();
         if (keyCode == KeyEvent.KEYCODE_MENU) {
             if (event.getAction() == KeyEvent.ACTION_DOWN) {
@@ -755,6 +782,22 @@ public class HomeActivity extends BaseActivity {
             }
         }
         return super.dispatchKeyEvent(event);
+    }
+
+    private boolean refreshFocusedHomePage() {
+        if (sortFocused < 0 || sortFocused >= fragments.size()) {
+            return false;
+        }
+        BaseLazyFragment baseLazyFragment = fragments.get(sortFocused);
+        if (baseLazyFragment instanceof UserFragment) {
+            refreshHomeSort();
+            return true;
+        }
+        if (baseLazyFragment instanceof GridFragment) {
+            ((GridFragment) baseLazyFragment).forceRefresh();
+            return true;
+        }
+        return false;
     }
 
     byte topHide = 0;

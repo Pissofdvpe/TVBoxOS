@@ -32,11 +32,29 @@
             android:textSize="@dimen/ts_30"
             android:textStyle="bold" />
 
+        <Space
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1" />
+
+        <ImageButton
+            android:id="@+id/homeStorage"
+            android:layout_width="@dimen/vs_50"
+            android:layout_height="@dimen/vs_50"
+            android:layout_marginEnd="@dimen/vs_10"
+            android:layout_marginRight="@dimen/vs_10"
+            android:background="@drawable/button_dialog_vod"
+            android:contentDescription="@string/storage_menu"
+            android:focusable="true"
+            android:focusableInTouchMode="false"
+            android:padding="@dimen/vs_8"
+            android:scaleType="fitCenter"
+            android:src="@drawable/icon_home_storage" />
+
         <TextView
             android:id="@+id/tvDate"
-            android:layout_width="@dimen/vs_0"
+            android:layout_width="wrap_content"
             android:layout_height="match_parent"
-            android:layout_weight="1"
             android:focusable="false"
             android:focusableInTouchMode="false"
             android:gravity="right|center_vertical"
