@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#FF000000">
+
+    <com.github.tvbox.osc.storage.preview.ZoomableImageView
+        android:id="@+id/previewImage"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:focusable="true"
+        android:focusableInTouchMode="true"
+        android:contentDescription="@string/storage_image_preview" />
+
+    <TextView
+        android:id="@+id/previewCounter"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|center_horizontal"
+        android:background="#99000000"
+        android:ellipsize="middle"
+        android:includeFontPadding="false"
+        android:maxWidth="480dp"
+        android:paddingLeft="10dp"
+        android:paddingTop="5dp"
+        android:paddingRight="10dp"
+        android:paddingBottom="5dp"
+        android:singleLine="true"
+        android:textColor="#FFFFFFFF"
+        android:textSize="14sp" />
+
+    <LinearLayout
+        android:id="@+id/previewControls"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|center_horizontal"
+        android:background="#99000000"
+        android:gravity="center"
+        android:orientation="horizontal"
+        android:padding="5dp">
+
+        <Button
+            android:id="@+id/previewPrevious"
+            style="@style/StoragePreviewButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/storage_previous" />
+
+        <Button
+            android:id="@+id/previewQuality"
+            style="@style/StoragePreviewButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/storage_thumbnail_mode" />
+
+        <Button
+            android:id="@+id/previewNext"
+            style="@style/StoragePreviewButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/storage_next" />
+
+        <Button
+            android:id="@+id/previewSlideshow"
+            style="@style/StoragePreviewButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/storage_slideshow_start" />
+
+        <Button
+            android:id="@+id/previewInterval"
+            style="@style/StoragePreviewButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/storage_slideshow_interval_default" />
+    </LinearLayout>
+</FrameLayout>
