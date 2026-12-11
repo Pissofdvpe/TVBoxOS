@@ -63,6 +63,10 @@ import com.github.tvbox.osc.player.TrackInfoBean;
 import com.github.tvbox.osc.player.controller.VodController;
 import com.github.tvbox.osc.player.danmu.DanmuLoadController;
 import com.github.tvbox.osc.server.ControlManager;
+import com.github.tvbox.osc.storage.model.StorageDrive;
+import com.github.tvbox.osc.storage.model.StorageEntry;
+import com.github.tvbox.osc.storage.provider.StorageProvider;
+import com.github.tvbox.osc.storage.provider.StorageProviderFactory;
 import com.github.tvbox.osc.ui.adapter.SelectDialogAdapter;
 import com.github.tvbox.osc.ui.activity.DetailActivity;
 import com.github.tvbox.osc.ui.dialog.CastDeviceDialog;
@@ -123,6 +127,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -156,6 +161,18 @@ public class PlayFragment extends BaseLazyFragment {
     private boolean reusePlayerOnSwitch;
     private boolean releasePlayerOnSwitch;
     private boolean previewMode;
+    private boolean playerInitialized;
+    private boolean storagePlayback;
+    private boolean storagePlaylistPlayback;
+    private boolean storagePlaylistPending;
+    private StorageDrive storageDrive;
+    private ArrayList<StorageEntry> storageEntries;
+    private ExecutorService storageResolveExecutor;
+    private Future<?> storageResolveTask;
+    private volatile int storageResolveRequestId;
+    private String storageResolvedUrlOverride;
+    private HashMap<String, String> storagePlaybackHeaders;
+    private Runnable storagePlaybackErrorListener;
     private String playLyric;
     private String lyricCacheKey;
     private String playArtwork;
@@ -185,10 +202,13 @@ public class PlayFragment extends BaseLazyFragment {
 
     @Override
     protected void init() {
+        if (playerInitialized) return;
+        playerInitialized = true;
         initView();
         initDanmuView();
         initViewModel();
         initData();
+        if (storagePlaylistPending) startStoragePlaylistPlayback();
     }
 
     private void initDanmuView() {
@@ -275,6 +295,7 @@ public class PlayFragment extends BaseLazyFragment {
         mPlayLoading = findViewById(R.id.play_loading);
         mPlayLoadErr = findViewById(R.id.play_load_error);
         mController = new VodController(requireContext());
+        mController.setPreviewMode(previewMode);
         View.OnTouchListener passThroughTouch = new View.OnTouchListener() {
             @Override
             public boolean onTouch(View v, MotionEvent event) {
@@ -327,6 +348,9 @@ public class PlayFragment extends BaseLazyFragment {
                 }
                 if (!switchingPlayback) updateMusicSession();
                 startDanmuIfReady();
+                if (playState == VideoView.STATE_ERROR && storagePlaybackErrorListener != null) {
+                    storagePlaybackErrorListener.run();
+                }
             }
         });
         mController.setListener(new VodController.VodControlListener() {
@@ -1379,7 +1403,9 @@ public class PlayFragment extends BaseLazyFragment {
         }
         try {
             if (!mVodPlayerCfg.has("pl")) {
-                mVodPlayerCfg.put("pl", (sourceBean.getPlayerType() == -1) ? (int)Hawk.get(HawkConfig.PLAY_TYPE, 2) : sourceBean.getPlayerType());
+                int playerType = sourceBean == null || sourceBean.getPlayerType() == -1
+                        ? (int) Hawk.get(HawkConfig.PLAY_TYPE, 2) : sourceBean.getPlayerType();
+                mVodPlayerCfg.put("pl", playerType);
             }
             if (mVodPlayerCfg.optInt("pl", 2) == 0) {
                 mVodPlayerCfg.put("pl", 2);
@@ -1404,6 +1430,89 @@ public class PlayFragment extends BaseLazyFragment {
 
         }
         mController.setPlayerConfig(mVodPlayerCfg);
+    }
+
+    public void setStoragePlayback(String title, String url, HashMap<String, String> headers) {
+        ensureStoragePlayerInitialized();
+        storagePlayback = true;
+        storagePlaylistPlayback = false;
+        storageDrive = null;
+        storageEntries = null;
+        storageResolvedUrlOverride = null;
+        allowAutoSwitchLine = false;
+        storagePlaybackHeaders = headers == null ? new HashMap<>() : new HashMap<>(headers);
+        mVodInfo = new VodInfo();
+        mVodInfo.id = url;
+        mVodInfo.name = title;
+        mVodInfo.sourceKey = "storage";
+        mVodInfo.playFlag = "storage";
+        mVodInfo.seriesMap = new LinkedHashMap<>();
+        mVodInfo.seriesFlags = new ArrayList<>();
+        mVodInfo.seriesFlags.add(new VodInfo.VodSeriesFlag(mVodInfo.playFlag));
+        List<VodInfo.VodSeries> series = new ArrayList<>();
+        series.add(new VodInfo.VodSeries(title, "tvbox-storage://" + url));
+        mVodInfo.seriesMap.put(mVodInfo.playFlag, series);
+        sourceKey = "";
+        sourceBean = null;
+        initPlayerCfg();
+        play(false);
+    }
+
+    public void setStoragePlaylist(VodInfo vodInfo, StorageDrive drive, ArrayList<StorageEntry> entries,
+                                   Runnable errorListener) {
+        if (vodInfo == null || drive == null || entries == null || entries.isEmpty()) {
+            throw new IllegalArgumentException("存储播放列表信息不完整");
+        }
+        storagePlayback = true;
+        storagePlaylistPlayback = true;
+        storageDrive = drive;
+        storageEntries = new ArrayList<>(entries);
+        storageResolvedUrlOverride = null;
+        storagePlaybackHeaders = new HashMap<>();
+        storagePlaybackErrorListener = errorListener;
+        allowAutoSwitchLine = false;
+        mVodInfo = vodInfo;
+        sourceKey = "";
+        sourceBean = null;
+        storagePlaylistPending = true;
+        if (playerInitialized) startStoragePlaylistPlayback();
+    }
+
+    private void startStoragePlaylistPlayback() {
+        if (!storagePlaylistPending || !playerInitialized || mController == null || mVideoView == null) return;
+        storagePlaylistPending = false;
+        initPlayerCfg();
+        triedLineFlags.clear();
+        play(false);
+    }
+
+    private void ensureStoragePlayerInitialized() {
+        if (!playerInitialized) {
+            LOG.i("storage playback explicitly initializing player fragment");
+            mIsFirstVisible = false;
+            currentVisibleState = true;
+            init();
+        }
+        if (mController == null || mVideoView == null) {
+            throw new IllegalStateException("Storage player fragment failed to initialize its views");
+        }
+    }
+
+    public void setStoragePlaybackErrorListener(Runnable listener) {
+        storagePlaybackErrorListener = listener;
+    }
+
+    public void retryStoragePlayback(String url, HashMap<String, String> headers) {
+        if (!storagePlayback || mVodInfo == null || mVodInfo.seriesMap == null) return;
+        List<VodInfo.VodSeries> series = mVodInfo.seriesMap.get(mVodInfo.playFlag);
+        if (series == null || series.isEmpty()) return;
+        storagePlaybackHeaders = headers == null ? new HashMap<>() : new HashMap<>(headers);
+        if (storagePlaylistPlayback) {
+            storageResolvedUrlOverride = url;
+        } else {
+            series.get(mVodInfo.playIndex).url = "tvbox-storage://" + url;
+        }
+        play(false);
     }
 
     public boolean onBackPressed() {
@@ -1555,6 +1664,15 @@ public class PlayFragment extends BaseLazyFragment {
     public void onDestroyView() {
         audioPlayback = false;
         switchingPlayback = false;
+        storageResolveRequestId++;
+        if (storageResolveTask != null) {
+            storageResolveTask.cancel(true);
+            storageResolveTask = null;
+        }
+        if (storageResolveExecutor != null) {
+            storageResolveExecutor.shutdownNow();
+            storageResolveExecutor = null;
+        }
         MusicPlaybackService.stop(getContext(), this);
         if (sourceViewModel != null && playResultObserver != null) {
             sourceViewModel.playResult.removeObserver(playResultObserver);
@@ -1996,6 +2114,21 @@ public class PlayFragment extends BaseLazyFragment {
             }
         }
 
+        if (storagePlaylistPlayback && vs.url.startsWith("tvbox-storage-index://")) {
+            try {
+                int entryIndex = Integer.parseInt(vs.url.substring("tvbox-storage-index://".length()));
+                mController.showParse(false);
+                resolveStoragePlaylistEntry(entryIndex);
+            } catch (NumberFormatException exception) {
+                setTip("存储播放列表索引无效", false, true);
+            }
+            return;
+        }
+        if (vs.url.startsWith("tvbox-storage://")) {
+            mController.showParse(false);
+            playUrl(vs.url.substring("tvbox-storage://".length()), storagePlaybackHeaders);
+            return;
+        }
         if(Jianpian.isJpUrl(vs.url)){//荐片地址特殊判断
             String jp_url= vs.url;
             mController.showParse(false);
@@ -2029,6 +2162,71 @@ public class PlayFragment extends BaseLazyFragment {
             return;
         }
         sourceViewModel.getPlay(sourceKey, mVodInfo.playFlag, progressKey, vs.url, subtitleCacheKey);
+    }
+
+    private void resolveStoragePlaylistEntry(int entryIndex) {
+        if (storageEntries == null || entryIndex < 0 || entryIndex >= storageEntries.size() || storageDrive == null) {
+            setTip("存储播放列表条目无效", false, true);
+            return;
+        }
+        int requestId = ++storageResolveRequestId;
+        if (storageResolveTask != null) {
+            storageResolveTask.cancel(true);
+            storageResolveTask = null;
+        }
+        String overrideUrl = storageResolvedUrlOverride;
+        storageResolvedUrlOverride = null;
+        if (!TextUtils.isEmpty(overrideUrl)) {
+            playUrl(overrideUrl, storagePlaybackHeaders);
+            return;
+        }
+
+        Activity activity = getActivity();
+        if (activity == null) {
+            setTip("播放器已关闭", false, true);
+            return;
+        }
+        Context context = activity.getApplicationContext();
+        StorageDrive requestedDrive = storageDrive;
+        StorageEntry requestedEntry = storageEntries.get(entryIndex);
+        if (storageResolveExecutor == null || storageResolveExecutor.isShutdown()) {
+            storageResolveExecutor = Executors.newSingleThreadExecutor();
+        }
+        setTip("正在获取存储视频地址", true, false);
+        storageResolveTask = storageResolveExecutor.submit(() -> {
+            try {
+                StorageProvider provider = StorageProviderFactory.create(context, requestedDrive);
+                String url = provider.resolveFile(requestedDrive, requestedEntry);
+                HashMap<String, String> headers = new HashMap<>(provider.headersFor(url));
+                activity.runOnUiThread(() -> {
+                    if (requestId != storageResolveRequestId || !isAdded()
+                            || getCurrentStorageEntryIndex() != entryIndex) return;
+                    storagePlaybackHeaders = headers;
+                    playUrl(url, headers);
+                });
+            } catch (Exception exception) {
+                activity.runOnUiThread(() -> {
+                    if (requestId != storageResolveRequestId || !isAdded()) return;
+                    setTip("获取存储视频地址失败：" + exception.getMessage(), false, true);
+                    if (storagePlaybackErrorListener != null) storagePlaybackErrorListener.run();
+                });
+            }
+        });
+    }
+
+    private int getCurrentStorageEntryIndex() {
+        if (mVodInfo == null || mVodInfo.seriesMap == null) return -1;
+        List<VodInfo.VodSeries> series = mVodInfo.seriesMap.get(mVodInfo.playFlag);
+        if (series == null || mVodInfo.playIndex < 0 || mVodInfo.playIndex >= series.size()) return -1;
+        String url = series.get(mVodInfo.playIndex).url;
+        String prefix = "tvbox-storage-index://";
+        if (url != null && url.startsWith(prefix)) {
+            try {
+                return Integer.parseInt(url.substring(prefix.length()));
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return -1;
     }
 
     private void inheritProgressIfNeeded() {

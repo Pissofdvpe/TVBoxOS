@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#FF101010">
+
+    <FrameLayout
+        android:id="@+id/storagePlayerHost"
+        android:layout_width="@dimen/vs_480"
+        android:layout_height="@dimen/vs_320"
+        android:layout_gravity="top|start"
+        android:layout_marginStart="@dimen/vs_50"
+        android:layout_marginTop="@dimen/vs_30"
+        android:background="@android:color/black" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/vs_320"
+        android:layout_marginStart="@dimen/vs_520"
+        android:layout_marginTop="@dimen/vs_30"
+        android:layout_marginEnd="@dimen/vs_50"
+        android:orientation="vertical"
+        android:padding="@dimen/vs_20">
+
+        <TextView
+            android:id="@+id/storagePlayerTitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="2"
+            android:textColor="@android:color/white"
+            android:textSize="@dimen/ts_30"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/storagePlaybackStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/vs_20"
+            android:text="@string/storage_resolving_video"
+            android:textColor="#CCFFFFFF"
+            android:textSize="@dimen/ts_20" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/vs_30"
+            android:text="@string/storage_player_controls"
+            android:textColor="#CCFFFFFF"
+            android:textSize="@dimen/ts_20" />
+    </LinearLayout>
+</FrameLayout>

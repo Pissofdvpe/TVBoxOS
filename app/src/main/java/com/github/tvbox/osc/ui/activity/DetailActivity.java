@@ -42,6 +42,10 @@ import com.github.tvbox.osc.bean.SourceBean;
 import com.github.tvbox.osc.bean.VodInfo;
 import com.github.tvbox.osc.cache.RoomDataManger;
 import com.github.tvbox.osc.event.RefreshEvent;
+import com.github.tvbox.osc.storage.bridge.StoragePlaybackBridge;
+import com.github.tvbox.osc.storage.model.StorageDrive;
+import com.github.tvbox.osc.storage.model.StorageEntry;
+import com.github.tvbox.osc.storage.provider.AlistStorageProvider;
 import com.github.tvbox.osc.ui.adapter.SeriesAdapter;
 import com.github.tvbox.osc.ui.adapter.SeriesFlagAdapter;
 import com.github.tvbox.osc.ui.dialog.DescDialog;
@@ -70,6 +74,7 @@ import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -137,6 +142,11 @@ public class DetailActivity extends BaseActivity {
     public String sourceKey;
     public String firstsourceKey;
     private boolean fromCollect;
+    private boolean storagePlaybackMode;
+    private StorageDrive storageDrive;
+    private ArrayList<StorageEntry> storageEntries;
+    private final ExecutorService storagePlaybackExecutor = Executors.newSingleThreadExecutor();
+    private final Set<Integer> storageSignedFallbackTried = new HashSet<>();
     boolean seriesSelect = false;
     private View seriesFlagFocus = null;
     private boolean isReverse;
@@ -170,6 +180,11 @@ public class DetailActivity extends BaseActivity {
 
     @Override
     protected void init() {
+        storagePlaybackMode = getIntent().getBooleanExtra(StoragePlaybackBridge.EXTRA_STORAGE_PLAYLIST, false);
+        if (storagePlaybackMode) {
+            showPreview = true;
+            fullWindows = false;
+        }
         EventBus.getDefault().register(this);
         initView();
         initViewModel();
@@ -533,7 +548,7 @@ public class DetailActivity extends BaseActivity {
                     seriesAdapter.getData().get(vodInfo.playIndex).selected = true;
                     seriesAdapter.notifyItemChanged(vodInfo.playIndex);
                     //选集全屏 想选集不全屏的注释下面一行
-                    if (showPreview && !fullWindows && previewVodInfo != null && TextUtils.equals(vodInfo.playFlag, previewVodInfo.playFlag) && (playFragment.getPlayer().isPlaying() || isCurrentPlaying)) enterFullPreview();
+                    if (!storagePlaybackMode && showPreview && !fullWindows && previewVodInfo != null && TextUtils.equals(vodInfo.playFlag, previewVodInfo.playFlag) && (playFragment.getPlayer().isPlaying() || isCurrentPlaying)) enterFullPreview();
                     if (!showPreview || reload) {
                         jumpToPlay();
                         firstReverse=false;
@@ -638,11 +653,20 @@ public class DetailActivity extends BaseActivity {
         if (vodInfo != null && vodInfo.seriesMap.get(vodInfo.playFlag).size() > 0) {
             preFlag = vodInfo.playFlag;
             //更新播放地址
-            setTextShow(tvPlayUrl, "播放地址：", vodInfo.seriesMap.get(vodInfo.playFlag).get(vodInfo.playIndex).url);
+            String playAddress = storagePlaybackMode
+                    ? storageEntries.get(getCurrentStorageEntryIndex()).name
+                    : vodInfo.seriesMap.get(vodInfo.playFlag).get(vodInfo.playIndex).url;
+            setTextShow(tvPlayUrl, "播放地址：", playAddress);
             Bundle bundle = new Bundle();
             //保存历史
             insertVod(firstsourceKey, vodInfo);
-        //   insertVod(sourceKey, vodInfo);
+            if (storagePlaybackMode) {
+                ensurePlayFragment();
+                updatePreviewVodInfo();
+                playFragment.setStoragePlaylist(vodInfo, storageDrive, storageEntries, this::retryStorageSignedUrl);
+                return;
+            }
+            //   insertVod(sourceKey, vodInfo);
             bundle.putString("sourceKey", sourceKey);
 //            bundle.putSerializable("VodInfo", vodInfo);
             App.getInstance().setVodInfo(vodInfo);
@@ -1011,6 +1035,10 @@ public class DetailActivity extends BaseActivity {
         Intent intent = getIntent();
         if (intent != null && intent.getExtras() != null) {
             Bundle bundle = intent.getExtras();
+            if (storagePlaybackMode) {
+                initStoragePlayback(bundle);
+                return;
+            }
             vod_name=bundle.getString("title", "");
             vod_picture=bundle.getString("picture", "");
             fromCollect = bundle.getBoolean("collect", false);
@@ -1020,6 +1048,138 @@ public class DetailActivity extends BaseActivity {
             }
             loadDetail(bundle.getString("id", null), bundle.getString("sourceKey", ""));
         }
+    }
+
+    @SuppressWarnings("unchecked")
+    private void initStoragePlayback(Bundle bundle) {
+        storageDrive = new StorageDrive();
+        storageDrive.id = bundle.getInt("driveId");
+        storageDrive.type = bundle.getInt("driveType", -1);
+        storageDrive.name = bundle.getString("driveName", "存储");
+        storageDrive.configJson = bundle.getString("configJson");
+        Object entriesExtra = bundle.getSerializable(StoragePlaybackBridge.EXTRA_STORAGE_ENTRIES);
+        if (!(entriesExtra instanceof ArrayList)) {
+            throw new IllegalArgumentException("存储播放列表数据无效");
+        }
+        storageEntries = (ArrayList<StorageEntry>) entriesExtra;
+        if (storageEntries.isEmpty()) {
+            throw new IllegalArgumentException("当前目录没有可播放的视频");
+        }
+
+        vod_name = bundle.getString(StoragePlaybackBridge.EXTRA_STORAGE_TITLE, "存储目录");
+        vodId = "storage:" + storageDrive.id + ":" + storageEntries.get(0).parentPath;
+        sourceKey = firstsourceKey = "_storage";
+        fromCollect = false;
+
+        Movie.Video video = new Movie.Video();
+        video.id = vodId;
+        video.name = vod_name;
+        video.type = "存储目录";
+        video.sourceKey = sourceKey;
+        video.des = storageEntries.get(0).parentPath;
+        video.urlBean = new Movie.Video.UrlBean();
+        video.urlBean.infoList = new ArrayList<>();
+        Movie.Video.UrlBean.UrlInfo urlInfo = new Movie.Video.UrlBean.UrlInfo();
+        urlInfo.flag = "目录视频";
+        urlInfo.beanList = new ArrayList<>();
+        for (int i = 0; i < storageEntries.size(); i++) {
+            StorageEntry entry = storageEntries.get(i);
+            urlInfo.beanList.add(new Movie.Video.UrlBean.UrlInfo.InfoBean(entry.name, "tvbox-storage-index://" + i));
+        }
+        video.urlBean.infoList.add(urlInfo);
+
+        mVideo = video;
+        vodInfo = new VodInfo();
+        vodInfo.id = video.id;
+        vodInfo.name = video.name;
+        vodInfo.type = video.type;
+        vodInfo.des = video.des;
+        ArrayList<VodInfo.VodSeries> storageSeries = new ArrayList<>();
+        for (int i = 0; i < storageEntries.size(); i++) {
+            storageSeries.add(new VodInfo.VodSeries(storageEntries.get(i).name, "tvbox-storage-index://" + i));
+        }
+        vodInfo.seriesFlags = new ArrayList<>();
+        vodInfo.seriesFlags.add(new VodInfo.VodSeriesFlag(urlInfo.flag));
+        vodInfo.seriesMap = new LinkedHashMap<>();
+        vodInfo.seriesMap.put(urlInfo.flag, storageSeries);
+        vodInfo.sourceKey = sourceKey;
+        vodInfo.playFlag = urlInfo.flag;
+        vodInfo.playIndex = Math.max(0, Math.min(
+                bundle.getInt(StoragePlaybackBridge.EXTRA_STORAGE_SELECTED_INDEX, 0), storageEntries.size() - 1));
+        vodInfo.seriesMap.get(vodInfo.playFlag).get(vodInfo.playIndex).selected = true;
+        vodInfo.seriesFlags.get(0).selected = true;
+
+        tvName.setText(vod_name);
+        setTextShow(tvSite, "来源：", storageDrive.name);
+        setTextShow(tvType, "类型：", "本地存储目录");
+        setTextShow(tvArea, "路径：", storageEntries.get(0).parentPath);
+        setTextShow(tvDes, "视频：", storageEntries.size() + " 个文件");
+        tvYear.setVisibility(View.GONE);
+        tvLang.setVisibility(View.GONE);
+        tvActor.setVisibility(View.GONE);
+        tvDirector.setVisibility(View.GONE);
+        tvQuickSearch.setVisibility(View.GONE);
+        tvChangeSource.setVisibility(View.GONE);
+        tvCollect.setVisibility(View.GONE);
+        tvPlay.setText("全屏");
+        ivThumb.setImageDrawable(com.github.tvbox.osc.util.ImgUtil.createTextDrawable(vod_name));
+
+        mGridViewFlag.setVisibility(View.VISIBLE);
+        mGridView.setVisibility(View.VISIBLE);
+        tvPlay.setVisibility(View.VISIBLE);
+        mEmptyPlayList.setVisibility(View.GONE);
+        seriesFlagAdapter.setNewData(vodInfo.seriesFlags);
+        refreshList();
+        setTextShow(tvPlayUrl, "播放地址：", storageEntries.get(vodInfo.playIndex).name);
+        showSuccess();
+        ensurePlayFragment();
+        llPlayerFragmentContainer.setVisibility(View.VISIBLE);
+        llPlayerFragmentContainerBlock.setVisibility(View.VISIBLE);
+        jumpToPlay();
+    }
+
+    private void retryStorageSignedUrl() {
+        if (!storagePlaybackMode || storageDrive.type != StorageDrive.ALIST || isFinishing()) return;
+        int selectedIndex = getCurrentStorageEntryIndex();
+        if (selectedIndex < 0 || selectedIndex >= storageEntries.size()
+                || !storageSignedFallbackTried.add(selectedIndex)) return;
+        StorageEntry entry = storageEntries.get(selectedIndex);
+        storagePlaybackExecutor.execute(() -> {
+            try {
+                AlistStorageProvider provider = new AlistStorageProvider();
+                String fallback = provider.resolveSignedUrl(storageDrive, entry);
+                HashMap<String, String> headers = new HashMap<>(provider.headersFor(fallback));
+                runOnUiThread(() -> {
+                    if (!isFinishing() && playFragment != null && getCurrentStorageEntryIndex() == selectedIndex) {
+                        playFragment.retryStoragePlayback(fallback, headers);
+                    }
+                });
+            } catch (Exception exception) {
+                LOG.e("Storage signed URL fallback failed: " + exception.getMessage());
+                runOnUiThread(() -> {
+                    if (!isFinishing()) {
+                        Toast.makeText(this, "获取存储视频备用地址失败：" + exception.getMessage(),
+                                Toast.LENGTH_LONG).show();
+                    }
+                });
+            }
+        });
+    }
+
+    private int getCurrentStorageEntryIndex() {
+        if (vodInfo == null || storageEntries == null || vodInfo.seriesMap == null) return -1;
+        List<VodInfo.VodSeries> series = vodInfo.seriesMap.get(vodInfo.playFlag);
+        if (series == null || vodInfo.playIndex < 0 || vodInfo.playIndex >= series.size()) return -1;
+        String url = series.get(vodInfo.playIndex).url;
+        String prefix = "tvbox-storage-index://";
+        if (url != null && url.startsWith(prefix)) {
+            try {
+                int index = Integer.parseInt(url.substring(prefix.length()));
+                if (index >= 0 && index < storageEntries.size()) return index;
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return -1;
     }
 
     private void loadDetail(String vid, String key) {
@@ -1534,7 +1694,7 @@ public class DetailActivity extends BaseActivity {
                 } else if (event.obj instanceof String) {
                     String url = event.obj.toString();
                     //设置更新播放地址
-                    setTvPlayUrl(url);
+                    if (!storagePlaybackMode) setTvPlayUrl(url);
                 }
 
             }
@@ -1856,6 +2016,7 @@ public class DetailActivity extends BaseActivity {
     }
 
     private void insertVod(String sourceKey, VodInfo vodInfo) {
+        if (storagePlaybackMode) return;
         try {
             vodInfo.playNote = vodInfo.seriesMap.get(vodInfo.playFlag).get(vodInfo.playIndex).name;
         } catch (Throwable th) {
@@ -1868,6 +2029,7 @@ public class DetailActivity extends BaseActivity {
     @Override
     protected void onDestroy() {
         resetDetailFallback();
+        storagePlaybackExecutor.shutdownNow();
         super.onDestroy();
         try {
             if (searchExecutorService != null) {
@@ -1926,7 +2088,8 @@ public class DetailActivity extends BaseActivity {
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         if (event != null && !fullWindows && event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0 && event.getKeyCode() == KeyEvent.KEYCODE_MENU) {
-            startDetailFallbackFromMenu();
+            if (storagePlaybackMode) enterFullPreview();
+            else startDetailFallbackFromMenu();
             return true;
         }
         if (event != null && playFragment != null && fullWindows) {
@@ -2038,7 +2201,7 @@ public class DetailActivity extends BaseActivity {
         }
         fullWindows = full;
         if (playFragment != null) {
-            playFragment.setAutoSwitchLineEnabled(!fullWindows);
+            playFragment.setAutoSwitchLineEnabled(!fullWindows && !storagePlaybackMode);
             playFragment.setPreviewMode(!fullWindows);
         }
         llPlayerFragmentContainer.setVisibility(fullWindows || showPreview ? View.VISIBLE : View.GONE);
