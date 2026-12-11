@@ -50,6 +50,8 @@ public class AppDataManager {
             } catch (SQLiteException e) {
                 e.printStackTrace();
             }
+            database.execSQL("CREATE TABLE IF NOT EXISTS `storageDrive` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT, `type` INTEGER NOT NULL, `configJson` TEXT)");
+            database.execSQL("CREATE TABLE IF NOT EXISTS `folderCoverCache` (`connectionId` TEXT NOT NULL, `path` TEXT NOT NULL, `coverRef` TEXT, `coverKind` TEXT, `updatedAt` INTEGER NOT NULL, `lastModified` INTEGER NOT NULL, PRIMARY KEY(`connectionId`, `path`))");
         }
     };
 
@@ -119,6 +121,7 @@ public class AppDataManager {
         if (dbInstance == null)
             dbInstance = Room.databaseBuilder(App.getInstance(), AppDataBase.class, dbPath())
                     .setJournalMode(RoomDatabase.JournalMode.TRUNCATE)
+                    .addMigrations(MIGRATION_1_2)
                     //.addMigrations(MIGRATION_1_2)
                     //.addMigrations(MIGRATION_2_3)
                     //.addMigrations(MIGRATION_3_4)
